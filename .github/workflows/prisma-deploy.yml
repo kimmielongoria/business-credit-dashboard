@@ -1,0 +1,59 @@
+name: CI / Prisma / Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prisma generate
+        run: npx prisma generate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Apply Prisma schema (db push)
+        run: npx prisma db push --accept-data-loss
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Build
+        run: |
+          if npm run | grep -q build; then npm run build; else echo "No build script defined"; fi
+
+      - name: Archive build (for inspection)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifact
+          path: |
+            dist/**
+            public/**
+
+      - name: Deploy to Supabase (optional)
+        if: ${{ secrets.SUPABASE_ACCESS_TOKEN && secrets.SUPABASE_REF && github.ref == 'refs/heads/main' }}
+        run: |
+          npm install -g supabase
+          supabase login --token "$SUPABASE_ACCESS_TOKEN"
+          supabase projects deploy --project-ref "$SUPABASE_REF" --dir public || supabase deploy --project-ref "$SUPABASE_REF"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_REF: ${{ secrets.SUPABASE_REF }}
+
+# Notes:
+# - This workflow expects the following GitHub secrets to be set (see README_DEPLOY.md):
+#   - DATABASE_URL, DIRECT_URL (if used), SUPABASE_URL, SUPABASE_ANON_KEY
+#   - SUPABASE_SERVICE_ROLE_KEY (optional), SUPABASE_ACCESS_TOKEN, SUPABASE_REF
